@@ -30,6 +30,14 @@ internal static class DiscoveryManager
     private static ComputerDiscoveryClient _client;
     private static PlatformAccessToken[] _accessTokens;
 
+    static DiscoveryManager()
+    {
+        // Recent protocol libraries initialize their LAN listener and verification key here.
+        // Older releases initialize the listener internally.
+        var initialize = typeof(ComputerDiscoveryClient).GetMethod("InitializeListener", new[] { typeof(RSA) });
+        initialize?.Invoke(null, new object[] { RSA.Create() });
+    }
+
     public static bool Connecting { get; private set; }
 
     public static IReadOnlyCollection<PairingRequest> PairingRequests => _pairingRequests.Values.OrderBy(r => r.Received).ToList();

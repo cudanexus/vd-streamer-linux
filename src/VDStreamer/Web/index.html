@@ -66,7 +66,7 @@
     <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
       <button onclick="post('/api/disconnect')">Disconnect headset</button>
       <button onclick="resetCapture()">Choose screens again</button>
-      <button onclick="post('/api/restart')">Restart streamer</button>
+      <button id="restartButton" onclick="restartStreamer()">Restart streamer</button>
     </div>
   </section>
 
@@ -102,7 +102,7 @@
     <pre id="log"></pre>
   </section>
 </main>
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 <script>
 const platforms = [["meta","Meta"],["pico","Pico"],["vive","Viveport"],["google","Android XR"],["pfd","Play for Dream"],["apple","Apple"]];
 const toggles = ["streamAudio","headsetOnlyAudio","autoSelectMicrophone","autoAdjustBitrate","adaptiveBitrate","skipUnchangedFrames","allowRemoteConnections","encryptLocalTraffic","showPairingRequests","lockComputer"];
@@ -120,6 +120,8 @@ try {
   token = localStorage.getItem("vdsToken");
 } catch (e) {}
 let built = false, editing = null;
+const restartButton = document.getElementById("restartButton");
+let restartFrom = null, restartTimeout, refreshing = false;
 
 function toast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
 function saveToken() { token = document.getElementById("tokenInput").value.trim(); try { localStorage.setItem("vdsToken", token); } catch (e) {} refresh(); }
@@ -131,6 +133,26 @@ async function api(method, path, body) {
   return data;
 }
 async function post(path, body) { try { await api("POST", path, body); toast("Done"); refresh(); } catch (e) { toast(e.message); } }
+async function restartStreamer() {
+  restartButton.disabled = true;
+  restartButton.textContent = "Restarting…";
+  document.getElementById("dot").className = "dot warn";
+  document.getElementById("statusText").textContent = "Restarting streamer…";
+  try {
+    const result = await api("POST", "/api/restart");
+    restartFrom = result.startedAt;
+    restartTimeout = setTimeout(() => finishRestart("Could not confirm the restart within 30 seconds"), 30000);
+  } catch (e) {
+    finishRestart(e.message);
+  }
+}
+function finishRestart(message) {
+  clearTimeout(restartTimeout);
+  restartFrom = null;
+  restartButton.disabled = false;
+  restartButton.textContent = "Restart streamer";
+  toast(message);
+}
 function resetCapture() { post("/api/capture/reset").then(() => toast("The screen picker will be shown on the next connection")); }
 async function setSetting(key, value) { try { await api("POST", "/api/settings", { [key]: value }); toast("Saved"); } catch (e) { toast(e.message); } }
 async function setAccount(platform) {
@@ -189,7 +211,21 @@ function render(s) {
 }
 
 async function refresh() {
-  try { render(await api("GET", "/api/status")); } catch (e) { if (e.message !== "unauthorized") document.getElementById("statusText").textContent = "Streamer not reachable: " + e.message; }
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const s = await api("GET", "/api/status");
+    if (restartButton.disabled) {
+      if (!restartFrom || !s.startedAt || s.startedAt === restartFrom) return;
+      finishRestart("Streamer restarted");
+    }
+    render(s);
+  } catch (e) {
+    if (!restartButton.disabled && e.message !== "unauthorized")
+      document.getElementById("statusText").textContent = "Streamer not reachable: " + e.message;
+  } finally {
+    refreshing = false;
+  }
 }
 async function slow() {
   try {

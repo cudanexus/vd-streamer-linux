@@ -290,7 +290,7 @@ internal sealed class DesktopStreamer : IDisposable
             {
                 MonitorInfo monitor = monitors[index];
                 index = (index + 1) % monitors.Length;
-                Size2 frameSize = Fit(new Size2(monitor.Bounds.Width, monitor.Bounds.Height), maxWidth * maxHeight);
+                Size2 frameSize = encoder.FitFrameSize(monitor.Bounds.Width, monitor.Bounds.Height, (long)maxWidth * maxHeight);
                 int framerate = mobile.DesktopFramerate > 0 ? mobile.DesktopFramerate : 60;
                 if (monitor.DisplayFrequency > 0)
                 {
@@ -329,7 +329,9 @@ internal sealed class DesktopStreamer : IDisposable
             }
 
             _streams = streams;
-            ConnectionManager.VideoClient.WriteVideoFormat(ref videoFormat, hmdType < HmdType.PicoSwan);
+            // The vendor renamed the first headset using the extended format to PicoSpacePro.
+            const int firstExtendedFormatHmd = 1700;
+            ConnectionManager.VideoClient.WriteVideoFormat(ref videoFormat, (int)hmdType < firstExtendedFormatHmd);
             foreach (GstVideoStream s in streams)
             {
                 s.Start();
@@ -363,30 +365,35 @@ internal sealed class DesktopStreamer : IDisposable
 
     private static void OnFrameEncoded0(long timestampUs, nint data, int dataSize)
     {
-        var metadata = new FrameMetadata(timestampUs, StreamerManager.LastFrameIndex, StreamingSource.Desktop)
+        var metadata = new FrameMetadata
         {
+            TimestampUs = timestampUs,
+            FrameIndex = StreamerManager.LastFrameIndex,
+            Source = StreamingSource.Desktop,
             DataSize = dataSize,
         };
         ConnectionManager.VideoClient.WriteFrame(ref metadata, data, false);
     }
 
-    private static FrameEncodedHandler MakeSliceHandler(int streamIndex) => (timestampUs, data, dataSize) =>
-    {
-        var header = new SliceHeader(timestampUs, streamIndex, dataSize);
-        ConnectionManager.VideoClient.WriteSlice(ref header, data);
-    };
+    private delegate void WriteSlice(ref SliceHeader header, nint data);
+    private delegate void WriteSliceWithConversion(ref SliceHeader header, nint data, bool convert);
 
-    private static Size2 Fit(Size2 source, int maxPixelCount)
+    private static FrameEncodedHandler MakeSliceHandler(int streamIndex)
     {
-        if (maxPixelCount > 0 && source.Width * source.Height > maxPixelCount)
+        // Bind once per monitor. Newer libraries can convert the NAL framing in WriteSlice,
+        // but GstVideoStream already supplies the format requested by the headset.
+        var client = ConnectionManager.VideoClient;
+        var withConversion = (WriteSliceWithConversion)Delegate.CreateDelegate(typeof(WriteSliceWithConversion),
+            client, nameof(NetVideoClient.WriteSlice), false, false);
+        WriteSlice write = withConversion != null
+            ? (ref SliceHeader header, nint data) => withConversion(ref header, data, false)
+            : (WriteSlice)Delegate.CreateDelegate(typeof(WriteSlice), client, nameof(NetVideoClient.WriteSlice));
+        return (timestampUs, data, dataSize) =>
         {
-            double aspect = (double)source.Width / source.Height;
-            return new Size2(RoundEven((int)Math.Sqrt(maxPixelCount * aspect)), RoundEven((int)Math.Sqrt(maxPixelCount / aspect)));
-        }
-        return new Size2(RoundEven(source.Width), RoundEven(source.Height));
+            var header = new SliceHeader(timestampUs, streamIndex, dataSize);
+            write(ref header, data);
+        };
     }
-
-    private static int RoundEven(int v) => Math.Max(2, (v + 1) & ~1);
 
     private static Rectangle Union(MonitorInfo[] monitors)
     {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using NLog;
@@ -22,6 +23,8 @@ namespace VDStreamer.Streamer;
 internal sealed class VideoStreamer : IDisposable
 {
     private static readonly Logger Logger = LogManager.GetLogger("VideoStreamer");
+    private static readonly bool ReaderSetsFraming = typeof(MediaReader).GetConstructor(
+        new[] { typeof(string), typeof(HmdType), typeof(bool), typeof(float) }) != null;
     private static readonly int DefaultConcurrencyLevel = Math.Max(1, Environment.ProcessorCount / 2);
     private static readonly ISet<string> VideoExtensions = new HashSet<string>(new[]
     {
@@ -102,7 +105,8 @@ internal sealed class VideoStreamer : IDisposable
         SharedMobileSettings mobile = SettingsBase<SharedMobileSettings>.Default;
         long ts = (long)(timestamp / mobile.VideoPlaybackSpeed);
         var metadata = new FrameMetadata(ts, StreamingSource.Video, isKeyFrame, reader.IsHDR, size);
-        ConnectionManager.VideoClient.WriteFrame(ref metadata, data, !mobile.UseAnnexB);
+        // Readers that accept UseAnnexB already return the negotiated NAL framing.
+        ConnectionManager.VideoClient.WriteFrame(ref metadata, data, !ReaderSetsFraming && !mobile.UseAnnexB);
     }
 
     public void PasteUrl()
@@ -204,7 +208,7 @@ internal sealed class VideoStreamer : IDisposable
             {
                 ReleaseVideo();
                 string full = Path.Combine(SettingsBase<DynamicSettings>.Default.VideosRootPath, path);
-                _reader = new MediaReader(full, SettingsBase<SharedMobileSettings>.Default.HmdType, GetMaxBitrate(), true, SettingsBase<SharedMobileSettings>.Default.VideoPlaybackSpeed);
+                _reader = OpenMediaReader(full, playback: true);
                 if (audioStreamIndex >= 0)
                 {
                     _reader.SetAudioStreamIndex(audioStreamIndex);
@@ -287,7 +291,7 @@ internal sealed class VideoStreamer : IDisposable
             {
                 throw new NotSupportedException(UnsupportedReason);
             }
-            reader = new MediaReader(Path.Combine(SettingsBase<DynamicSettings>.Default.VideosRootPath, relativePath), SettingsBase<SharedMobileSettings>.Default.HmdType);
+            reader = OpenMediaReader(Path.Combine(SettingsBase<DynamicSettings>.Default.VideosRootPath, relativePath), playback: false);
         }
         catch (Exception exception)
         {
@@ -309,6 +313,25 @@ internal sealed class VideoStreamer : IDisposable
                 _downloadCts = null;
             }
         }
+    }
+
+    private static MediaReader OpenMediaReader(string path, bool playback)
+    {
+        SharedMobileSettings mobile = SettingsBase<SharedMobileSettings>.Default;
+        var args = new List<object> { path, mobile.HmdType };
+        // 1.34.25 takes the headset's Annex B preference for both playback and downloads.
+        if (ReaderSetsFraming)
+        {
+            args.Add(mobile.UseAnnexB);
+        }
+        if (playback)
+        {
+            args.Add(GetMaxBitrate());
+            args.Add(true);
+            args.Add(mobile.VideoPlaybackSpeed);
+        }
+        return (MediaReader)typeof(MediaReader).InvokeMember(null, BindingFlags.CreateInstance | BindingFlags.OptionalParamBinding,
+            null, null, args.ToArray());
     }
 
     private void SendVideos(string relative)

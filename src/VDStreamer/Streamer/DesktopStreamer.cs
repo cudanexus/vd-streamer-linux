@@ -290,7 +290,7 @@ internal sealed class DesktopStreamer : IDisposable
             {
                 MonitorInfo monitor = monitors[index];
                 index = (index + 1) % monitors.Length;
-                Size2 frameSize = Fit(new Size2(monitor.Bounds.Width, monitor.Bounds.Height), maxWidth * maxHeight);
+                Size2 frameSize = encoder.FitFrameSize(monitor.Bounds.Width, monitor.Bounds.Height, (long)maxWidth * maxHeight);
                 int framerate = mobile.DesktopFramerate > 0 ? mobile.DesktopFramerate : 60;
                 if (monitor.DisplayFrequency > 0)
                 {
@@ -394,18 +394,6 @@ internal sealed class DesktopStreamer : IDisposable
             write(ref header, data);
         };
     }
-
-    private static Size2 Fit(Size2 source, int maxPixelCount)
-    {
-        if (maxPixelCount > 0 && source.Width * source.Height > maxPixelCount)
-        {
-            double aspect = (double)source.Width / source.Height;
-            return new Size2(RoundEven((int)Math.Sqrt(maxPixelCount * aspect)), RoundEven((int)Math.Sqrt(maxPixelCount / aspect)));
-        }
-        return new Size2(RoundEven(source.Width), RoundEven(source.Height));
-    }
-
-    private static int RoundEven(int v) => Math.Max(2, (v + 1) & ~1);
 
     private static Rectangle Union(MonitorInfo[] monitors)
     {

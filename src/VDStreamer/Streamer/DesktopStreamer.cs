@@ -329,7 +329,9 @@ internal sealed class DesktopStreamer : IDisposable
             }
 
             _streams = streams;
-            ConnectionManager.VideoClient.WriteVideoFormat(ref videoFormat, hmdType < HmdType.PicoSwan);
+            // The vendor renamed the first headset using the extended format to PicoSpacePro.
+            const int firstExtendedFormatHmd = 1700;
+            ConnectionManager.VideoClient.WriteVideoFormat(ref videoFormat, (int)hmdType < firstExtendedFormatHmd);
             foreach (GstVideoStream s in streams)
             {
                 s.Start();
@@ -363,18 +365,35 @@ internal sealed class DesktopStreamer : IDisposable
 
     private static void OnFrameEncoded0(long timestampUs, nint data, int dataSize)
     {
-        var metadata = new FrameMetadata(timestampUs, StreamerManager.LastFrameIndex, StreamingSource.Desktop)
+        var metadata = new FrameMetadata
         {
+            TimestampUs = timestampUs,
+            FrameIndex = StreamerManager.LastFrameIndex,
+            Source = StreamingSource.Desktop,
             DataSize = dataSize,
         };
         ConnectionManager.VideoClient.WriteFrame(ref metadata, data, false);
     }
 
-    private static FrameEncodedHandler MakeSliceHandler(int streamIndex) => (timestampUs, data, dataSize) =>
+    private delegate void WriteSlice(ref SliceHeader header, nint data);
+    private delegate void WriteSliceWithConversion(ref SliceHeader header, nint data, bool convert);
+
+    private static FrameEncodedHandler MakeSliceHandler(int streamIndex)
     {
-        var header = new SliceHeader(timestampUs, streamIndex, dataSize);
-        ConnectionManager.VideoClient.WriteSlice(ref header, data);
-    };
+        // Bind once per monitor. Newer libraries can convert the NAL framing in WriteSlice,
+        // but GstVideoStream already supplies the format requested by the headset.
+        var client = ConnectionManager.VideoClient;
+        var withConversion = (WriteSliceWithConversion)Delegate.CreateDelegate(typeof(WriteSliceWithConversion),
+            client, nameof(NetVideoClient.WriteSlice), false, false);
+        WriteSlice write = withConversion != null
+            ? (ref SliceHeader header, nint data) => withConversion(ref header, data, false)
+            : (WriteSlice)Delegate.CreateDelegate(typeof(WriteSlice), client, nameof(NetVideoClient.WriteSlice));
+        return (timestampUs, data, dataSize) =>
+        {
+            var header = new SliceHeader(timestampUs, streamIndex, dataSize);
+            write(ref header, data);
+        };
+    }
 
     private static Size2 Fit(Size2 source, int maxPixelCount)
     {

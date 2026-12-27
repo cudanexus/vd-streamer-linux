@@ -438,7 +438,7 @@ internal static class Cli
             return 1;
         }
         MonitorInfo monitor = monitors[0];
-        var size = new Xenko.Core.Mathematics.Size2(monitor.Bounds.Width & ~1, monitor.Bounds.Height & ~1);
+        var size = encoder.FitFrameSize(monitor.Bounds.Width, monitor.Bounds.Height);
         long bytes = 0, frames = 0, keyFrames = 0;
         using var stream = new GstVideoStream(capture, monitor, 0, size, 60, encoder, 20_000_000, true, true, true, () => true);
         stream.FrameEncoded += (ts, data, len) =>
@@ -453,7 +453,7 @@ internal static class Cli
                 }
             }
         };
-        Console.WriteLine($"Encoding {monitor} with {encoder} for {seconds} s...");
+        Console.WriteLine($"Encoding {monitor} at {size.Width}x{size.Height} with {encoder} for {seconds} s...");
         stream.Start();
         System.Threading.Thread.Sleep(seconds * 1000);
         stream.Stop();

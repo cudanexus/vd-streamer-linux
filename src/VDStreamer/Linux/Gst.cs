@@ -115,6 +115,26 @@ internal static unsafe class Gst
         return pipeline;
     }
 
+    public static bool CanEncodeAtLeast(string element, int width, int height)
+    {
+        IntPtr factory = gst_element_factory_find(element);
+        if (factory == IntPtr.Zero)
+        {
+            return false;
+        }
+        IntPtr caps = gst_caps_from_string(FormattableString.Invariant(
+            $"video/x-raw(ANY),width=(int)[{width},2147483647],height=(int)[{height},2147483647]"));
+        try
+        {
+            return gst_element_factory_can_sink_any_caps(factory, caps);
+        }
+        finally
+        {
+            gst_mini_object_unref(caps);
+            gst_object_unref(factory);
+        }
+    }
+
     public static IntPtr GetByName(IntPtr bin, string name) => gst_bin_get_by_name(bin, name);
 
     public static bool SetState(IntPtr element, int state) => gst_element_set_state(element, state) != StateChangeFailure;
@@ -262,6 +282,8 @@ internal static unsafe class Gst
     [DllImport(Core)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool gst_init_check(IntPtr argc, IntPtr argv, out IntPtr error);
     [DllImport(Core)] private static extern IntPtr gst_version_string();
     [DllImport(Core)] private static extern IntPtr gst_element_factory_find([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [DllImport(Core)] private static extern IntPtr gst_caps_from_string([MarshalAs(UnmanagedType.LPUTF8Str)] string caps);
+    [DllImport(Core)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool gst_element_factory_can_sink_any_caps(IntPtr factory, IntPtr caps);
     [DllImport(Core)] private static extern IntPtr gst_parse_launch([MarshalAs(UnmanagedType.LPUTF8Str)] string description, out IntPtr error);
     [DllImport(Core)] private static extern IntPtr gst_bin_get_by_name(IntPtr bin, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
     [DllImport(Core)] private static extern int gst_element_set_state(IntPtr element, int state);

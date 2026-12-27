@@ -178,7 +178,7 @@ internal sealed class WebServer : IDisposable
                 return (200, new { ok = true });
             case ("POST", "/api/restart"):
                 Task.Delay(200).ContinueWith(_ => App.Restart());
-                return (200, new { ok = true });
+                return (200, new { ok = true, startedAt = App.StartedAt });
         }
         if (method == "POST" && path.StartsWith("/api/pairing/", StringComparison.Ordinal))
         {

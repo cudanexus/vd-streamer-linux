@@ -23,6 +23,7 @@ internal static class StatusModel
             version = typeof(App).Assembly.GetName().Version?.ToString(),
             vendorVersion = AssemblyHelper.Version?.ToString(),
             vendorDir = VendorManager.ActiveVendorDir,
+            startedAt = App.StartedAt,
             uptimeSeconds = (int)(DateTime.UtcNow - App.StartedAt).TotalSeconds,
             status = d.StatusMessage,
             connection = ConnectionManager.Status.ToString(),

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Xenko.Core.Mathematics;
 
 namespace VDStreamer.Linux.Video;
 
@@ -23,6 +24,39 @@ internal sealed class EncoderChoice
     public bool SupportsFullRange { get; init; }
 
     public string FormatBitrate(int bitsPerSecond) => Math.Max(1, bitsPerSecond / BitrateDivider).ToString(CultureInfo.InvariantCulture);
+
+    public Size2 FitFrameSize(int width, int height, long maxPixels = 0)
+    {
+        // Preserve aspect ratio while respecting both the headset's pixel budget and the
+        // encoder's per-axis limits (e.g. a 5120-wide monitor on a 4096-wide H.264 encoder).
+        int longEdge = Math.Max(width, height);
+        Size2 AtSize(int halfEdge) => new Size2(
+            Math.Max(1, (int)Math.Round((double)width * halfEdge / longEdge)) * 2,
+            Math.Max(1, (int)Math.Round((double)height * halfEdge / longEdge)) * 2);
+        bool Fits(Size2 size) => (maxPixels <= 0 || (long)size.Width * size.Height <= maxPixels)
+            && Gst.CanEncodeAtLeast(Element, size.Width, size.Height);
+
+        int high = Math.Max(1, (longEdge + 1) / 2);
+        var requested = AtSize(high);
+        if (Fits(requested))
+        {
+            return requested;
+        }
+        int low = 1;
+        while (low < high)
+        {
+            int mid = low + (high - low + 1) / 2;
+            if (Fits(AtSize(mid)))
+            {
+                low = mid;
+            }
+            else
+            {
+                high = mid - 1;
+            }
+        }
+        return AtSize(low);
+    }
 
     public override string ToString() => DisplayName;
 }
